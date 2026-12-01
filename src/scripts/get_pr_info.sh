@@ -7,14 +7,14 @@ if ! (command -v jq >/dev/null 2>&1); then
   exit 1
 fi
 
-if [ -z "$GITHUB_TOKEN" ]; then
-  echo "This command requires a GITHUB_TOKEN env var"
-  exit 1
-fi
-
 if [ -z "$CIRCLE_BRANCH" ]; then
   echo "No Branch detected, tag pipelines will not have a PR."
   exit 0
+fi
+
+if [ -z "$GITHUB_TOKEN" ]; then
+  echo "This command requires a GITHUB_TOKEN env var"
+  exit 1
 fi
 
 API_GITHUB="https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"

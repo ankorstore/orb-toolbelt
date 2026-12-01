@@ -6,6 +6,7 @@ description: >
   a new comment will be posted.
 
   This command requires a GITHUB_TOKEN env var to be set with a valid GitHub API Token, and curl and jq.
+  The PR is looked up by branch in the project's own repository, so PRs opened from forks are not found.
 parameters:
   when:
     default: always
