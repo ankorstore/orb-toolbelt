@@ -1,9 +1,11 @@
 description: >-
   Install the gh cli without authenticating or configuring. This command should
-  be run before invoking the gh cli.
+  be run before invoking the gh cli. When a GITHUB_TOKEN env var is set and jq is
+  available, the release is downloaded through the GitHub API with that token,
+  which avoids the rate limit on anonymous downloads.
 parameters:
   version:
-    default: 2.3.0
+    default: 2.103.3
     description: Specify the full semver versioned tag to use.
     type: string
   when:
