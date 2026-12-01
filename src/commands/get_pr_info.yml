@@ -13,7 +13,8 @@ description: >
       * `GITHUB_PR_AUTHOR_NAME` - The PR author's name. (Optional, see `get_pr_author` parameter)
       * `GITHUB_PR_AUTHOR_EMAIL` - The PR author's email address. (Optional, see `get_pr_author` parameter)
 
-  This command requires a GITHUB_TOKEN env var to be set with a valid GitHub API Token.
+  This command requires a GITHUB_TOKEN env var to be set with a valid GitHub API Token, and curl and jq.
+  The PR is looked up by branch in the project's own repository, so PRs opened from forks are not found.
 parameters:
   get_commit_message:
     default: false
@@ -28,7 +29,6 @@ parameters:
     description: If true, this command will fail if there is no associated PR, if false the job will continue anyway.
     type: boolean
 steps:
-  - install_github_cli
   - run:
       name: Get PR information
       environment:

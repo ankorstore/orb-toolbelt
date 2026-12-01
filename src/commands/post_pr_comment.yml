@@ -5,7 +5,8 @@ description: >
   Optionally provide a tag to identify the comment, if a comment with this tag exists it will be updated otherwise
   a new comment will be posted.
 
-  This command requires a GITHUB_TOKEN env var to be set with a valid GitHub API Token.
+  This command requires a GITHUB_TOKEN env var to be set with a valid GitHub API Token, and curl and jq.
+  The PR is looked up by branch in the project's own repository, so PRs opened from forks are not found.
 parameters:
   when:
     default: always
@@ -32,8 +33,6 @@ parameters:
     description: If true, this command will fail if there is no associated PR, if false the job will continue anyway.
     type: boolean
 steps:
-  - install_github_cli:
-      when: << parameters.when >>
   - run:
       name: Post PR comment
       when: << parameters.when >>

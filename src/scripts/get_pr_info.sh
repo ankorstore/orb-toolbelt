@@ -12,8 +12,19 @@ if [ -z "$CIRCLE_BRANCH" ]; then
   exit 0
 fi
 
+if [ -z "$GITHUB_TOKEN" ]; then
+  echo "This command requires a GITHUB_TOKEN env var"
+  exit 1
+fi
+
+API_GITHUB="https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"
+
 # Get the associated PR number
-PR_NUMBER=$(gh pr list --head "$CIRCLE_BRANCH" --json number -q '.[] | .number')
+PR_HEAD=$(jq -rn --arg head "$CIRCLE_PROJECT_USERNAME:$CIRCLE_BRANCH" '$head | @uri')
+PR_NUMBER=$(
+  curl -sSf --retry 3 -H "Authorization: token $GITHUB_TOKEN" "$API_GITHUB/pulls?state=open&per_page=1&head=$PR_HEAD" |
+    jq -r '.[0].number // empty'
+)
 
 if [ -z "$PR_NUMBER" ]; then
   echo "No associated PR"
@@ -31,7 +42,6 @@ escape_double_quotes() {
 
 echo "PR_NUMBER: $PR_NUMBER"
 
-API_GITHUB="https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"
 PR_REQUEST_URL="$API_GITHUB/pulls/$PR_NUMBER"
 PR_RESPONSE=$(curl -s -f --retry 3 -H "Authorization: token $GITHUB_TOKEN" "$PR_REQUEST_URL")
 
