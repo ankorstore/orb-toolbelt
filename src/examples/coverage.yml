@@ -12,7 +12,6 @@ usage:
         - test-js
         - toolbelt/coverage:
             pipeline_id: << pipeline.id >>
-            config: .circleci/coverage.json
             report_jobs: test-php,test-js
             report_pattern: build/(php-coverage/coverage\.xml|jest/lcov\.info)
             requires: [test-php, test-js]

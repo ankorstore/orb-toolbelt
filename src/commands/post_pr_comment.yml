@@ -32,6 +32,12 @@ parameters:
     default: false
     description: If true, this command will fail if there is no associated PR, if false the job will continue anyway.
     type: boolean
+  fail_on_error:
+    default: true
+    description: >-
+      If false, a failure (no GITHUB_TOKEN, a GitHub API error) is reported in the step's
+      output and the job continues.
+    type: boolean
 steps:
   - run:
       name: Post PR comment
@@ -41,4 +47,5 @@ steps:
         COMMENT_FILE: << parameters.comment_file >>
         COMMENT_TAG: << parameters.comment_tag >>
         FAIL_WITHOUT_PR: << parameters.fail_without_pr >>
+        FAIL_ON_ERROR: << parameters.fail_on_error >>
       command: << include(scripts/post_pr_comment.sh) >>

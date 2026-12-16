@@ -12,7 +12,7 @@ no dependency beyond Python 3.10. The ankorstore/toolbelt orb runs it in its `ch
 command and `coverage` job, every option then coming from the environment.
 
     check.py --config coverage.json
-    check.py --config coverage.json --base origin/develop --markdown build/summary.md
+    check.py --config coverage.json --base origin/main --markdown build/summary.md
 
 Options (CLI flag, else environment variable, else config file, else default):
     --config                   COVERAGE_CONFIG                   (coverage.json)
@@ -26,7 +26,7 @@ Options (CLI flag, else environment variable, else config file, else default):
     --skip                     COVERAGE_SKIP                     don't check, say why (e.g. a PR label)
 
 Config file (JSON):
-    baseRef                     ref to diff against
+    baseRef                     branch to diff against, as origin/<branch> (the orb fetches it)
     thresholds.changedLines     minimum coverage (%) of the changed executable lines, all
                                 reports together; null disables the gate
     thresholds.minChangedLines  below this many changed executable lines the changed-line
@@ -40,6 +40,8 @@ Config file (JSON):
                                 one is skipped, unless the branch changes its `sources`
     reports[].root              directory relative report paths resolve against (.)
     reports[].sources           globs of the files the report is expected to cover
+    reports[].listsAllFiles     the report lists every source file, tested or not (PHPUnit's
+                                includeUncoveredFiles): a changed source absent from it is an error
     reports[].minimum           minimum project coverage (%) for the report, or null
 
 Globs: `**` spans directories, `*` and `?` do not, `{a,b}` alternates, a trailing `/`
@@ -49,9 +51,9 @@ Coverage is line coverage: a line counts once, covered when any test executed it
 """
 
 import argparse
+import codecs
 import json
 import math
-import codecs
 import os
 import posixpath
 import re
@@ -91,7 +93,7 @@ class SetupError(Exception):
 def glob_to_regex(pattern):
     """Compile a glob: `**` spans directories, `*` and `?` do not, `{a,b}` alternates.
 
-    A trailing slash matches everything under the directory, as in Sonar's settings.
+    A trailing slash matches everything under the directory.
     """
     if pattern.endswith("/"):
         pattern += "**"
@@ -593,26 +595,37 @@ def markdown_report(result, blob_url=None):
     rules = gate_rules(result)
     if rules:
         tail.extend([f"_{rules}_", ""])
-    head, body, tail = "\n".join(head), "\n".join(body), "\n".join(tail)
-    # Only the changed files can grow long; truncate them, keep the totals and the rules.
+    head, tail = "\n".join(head), "\n".join(tail)
     budget = MAX_MARKDOWN - len(head) - len(tail)
-    if len(body) > budget:
-        body = body[:max(budget, 0)] + "\n\n_Truncated: see the job artifacts for the full report._\n\n"
-    return head + "\n" + body + ("\n" if body else "") + tail
+    body = ""
+    if result.diffed:
+        # Only the file lists can grow long: list fewer files until they fit, cutting whole
+        # rows so the table and its <details> stay well-formed, and the totals stay in.
+        for rows in (MAX_ROWS, 20, 5, 0):
+            body = "\n".join(markdown_changes(result, blob_url, rows))
+            if len(body) <= budget:
+                break
+        body = body[:max(budget, 0)] + "\n"
+    return head + "\n" + body + tail
 
 
-def markdown_changes(result, blob_url):
+def markdown_changes(result, blob_url, rows=MAX_ROWS):
     summary = changed_summary(result, lambda text: f"**{text}**")
     out = ["### This PR: lines added or modified", "", summary, ""]
     if result.files:
-        out.extend(markdown_files(result, blob_url))
+        out.extend(markdown_files(result, blob_url, rows))
     if result.unreported:
         out.extend([
             "Changed files missing from the coverage reports, not counted:",
-            *(f"- `{path}`" for path in result.unreported[:MAX_ROWS]),
+            *(f"- `{path}`" for path in result.unreported[:rows]),
+            *more_files(len(result.unreported) - rows),
             "",
         ])
     return out
+
+
+def more_files(count):
+    return [f"_And {count:,} more: see the job log._"] if count > 0 else []
 
 
 def markdown_project(result):
@@ -630,15 +643,17 @@ def markdown_project(result):
     return [*rows, ""]
 
 
-def markdown_files(result, blob_url):
+def markdown_files(result, blob_url, limit=MAX_ROWS):
     ordered = sorted(result.files, key=lambda f: (-len(f.uncovered), f.path))
+    if not limit:
+        return [*more_files(len(ordered)), ""]
     rows = [
         "<details open><summary>Changed files</summary>",
         "",
         "| File | File coverage | Changed lines covered | Uncovered changed lines |",
         "|---|---:|---:|---|",
     ]
-    for f in ordered[:MAX_ROWS]:
+    for f in ordered[:limit]:
         spans = ranges(f.uncovered)
         shown = ", ".join(link(f.path, s, blob_url) for s in spans[:MAX_SPANS])
         if len(spans) > MAX_SPANS:
@@ -647,8 +662,8 @@ def markdown_files(result, blob_url):
             f"| `{f.path}` | {fmt(percent(f.file_covered, f.file_total))} | "
             f"{f.covered} / {f.total} | {shown} |"
         )
-    if len(ordered) > MAX_ROWS:
-        rows.append(f"| _and {len(ordered) - MAX_ROWS} more_ | | | |")
+    if len(ordered) > limit:
+        rows.append(f"| _and {len(ordered) - limit:,} more: see the job log_ | | | |")
     return [*rows, "", "</details>", ""]
 
 

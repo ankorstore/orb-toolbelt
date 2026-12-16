@@ -9,8 +9,9 @@ description: >
   Reports, exclusions and thresholds come from a JSON config file in the repository: see
   https://github.com/ankorstore/orb-toolbelt/blob/master/src/scripts/coverage/README.md
 
-  Needs python3 3.10+ (e.g. cimg/python), git with the branch's history, and, to find the
-  PR's base branch and labels, a GITHUB_TOKEN env var, curl and jq.
+  Needs python3 3.10+ (e.g. cimg/python; check other images have it), a git clone that
+  can fetch from origin (the base branch is fetched, a shallow clone unshallowed), and, to find
+  the PR's base branch and labels, a GITHUB_TOKEN env var, curl and jq.
   To gather reports from other jobs, comment on the PR and set a commit status, use the
   `coverage` job instead.
 parameters:
@@ -35,7 +36,8 @@ parameters:
     default: ci/skip-coverage
     description: >-
       PR label that skips the check, for changes no test can be asked of, e.g. a
-      formatter upgrade touching the whole codebase. Empty disables it.
+      formatter upgrade touching the whole codebase. Labels are read when this command runs.
+      Empty disables it.
   markdown:
     type: string
     default: build/coverage/summary.md
@@ -48,15 +50,16 @@ parameters:
     type: boolean
     default: true
     description: >-
-      Look up the PR's base branch and labels with toolbelt/get_pr_info. Disable it when
-      it already ran in the job, or without a GITHUB_TOKEN (the config's `baseRef` is then
-      used, and `skip_label` is ignored).
+      Look up the PR's base branch and labels with toolbelt/get_pr_info. Disable it when it
+      already ran in the job. Without it, or when the lookup fails (no GITHUB_TOKEN, a GitHub
+      error), the config's `baseRef` is used and `skip_label` is ignored.
 steps:
   - when:
       condition: << parameters.get_pr_info >>
       steps:
         - get_pr_info:
             fail_without_pr: false
+            fail_on_error: false
   - run:
       name: Check coverage
       environment:

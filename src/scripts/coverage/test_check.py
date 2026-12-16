@@ -415,7 +415,7 @@ class OutputTest(unittest.TestCase):
         self.assertIn("covered below 80% (when at least 5 changed)", cov.markdown_report(result))
         self.assertTrue(cov.status_line(result).startswith("Changed lines 0.0% (gate skipped)"))
 
-    def test_truncation_keeps_the_project_totals(self):
+    def test_a_long_report_lists_fewer_files_and_keeps_the_totals(self):
         lines = {1: 0}
         reports = {
             "Backend": {f"src/{'x' * 200}{i}.php": lines for i in range(cov.MAX_ROWS)},
@@ -423,12 +423,21 @@ class OutputTest(unittest.TestCase):
         }
         changed = {path: {1} for path in reports["Backend"]}
         changed.update({f"src/{'y' * 1500}{i}.php": {1} for i in range(cov.MAX_ROWS)})
-        with mock.patch.object(cov, "MAX_MARKDOWN", 5000):
-            markdown = cov.markdown_report(cov.analyse(config(), reports, changed))
-        self.assertIn("_Truncated", markdown)
+        with mock.patch.object(cov, "MAX_MARKDOWN", 8000):
+            markdown = cov.markdown_report(cov.analyse(config(), reports, changed), "https://github.com/o/r/blob/abc")
+        self.assertLessEqual(len(markdown), 8000)
+        self.assertEqual(markdown.count("<details"), markdown.count("</details>"))
+        self.assertIn("more: see the job log", markdown)
         self.assertIn("| **Whole project** |", markdown)
         self.assertTrue(markdown.endswith("_The check fails when the changed lines are covered below 80%._\n"))
-        self.assertLess(len(markdown), 5000 + 200)
+
+    def test_with_no_room_for_any_row_only_the_count_of_files_is_given(self):
+        lines = {1: 0}
+        reports = {"Backend": {f"src/{'x' * 300}{i}.php": lines for i in range(30)}, "Frontend": None}
+        with mock.patch.object(cov, "MAX_MARKDOWN", 1000):
+            markdown = cov.markdown_report(cov.analyse(config(), reports, {p: {1} for p in reports["Backend"]}))
+        self.assertNotIn("<details", markdown)
+        self.assertIn("_And 30 more: see the job log._", markdown)
 
     def test_status_text_is_one_json_safe_line(self):
         self.assertEqual(cov.status_text('git failed:\n\tfatal: "x" \\ \'y\''), "git failed: fatal: x y")
@@ -436,6 +445,18 @@ class OutputTest(unittest.TestCase):
 
     def test_status_line_skips_missing_stacks(self):
         self.assertEqual(cov.status_line(self.result()), "Changed lines 25.0% (min 80%), project: Backend 25.0%")
+
+
+class OrbInclusionTest(unittest.TestCase):
+    """The orb inlines check.py and run.sh into its config with `<< include() >>`."""
+
+    def test_the_scripts_hold_nothing_circleci_would_read_as_a_parameter(self):
+        for name in ("check.py", "run.sh"):
+            self.assertNotIn("<<", (Path(__file__).parent / name).read_text(), name)
+
+    def test_check_py_fits_in_one_environment_variable(self):
+        # run.sh receives it in COVERAGE_CHECK_PY; Linux caps one variable at 128 KiB.
+        self.assertLess((Path(__file__).parent / "check.py").stat().st_size, 100_000)
 
 
 class EndToEndTest(unittest.TestCase):

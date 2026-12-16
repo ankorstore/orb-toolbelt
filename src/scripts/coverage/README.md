@@ -41,20 +41,21 @@ Each of these would otherwise read as "nothing changed here" and pass.
 
 A change no test can be asked of, such as a formatter upgrade reformatting the codebase,
 touches untested lines everywhere and fails the changed-lines gate. Add the skip label
-(`ci/skip-coverage` by default) to the PR and re-run the job (a label added after the
-pipeline started is not seen): the commit status then reads "Skipped: the PR has the
-ci/skip-coverage label".
+(`ci/skip-coverage` by default) to the PR; labels are read when the check runs, so re-run it
+if it already did. The commit status then reads "Skipped: the PR has the ci/skip-coverage
+label".
 
 ## Configuration
 
 ```jsonc
 {
-  "baseRef": "origin/main",                    // without a PR: the branch to diff against
+  "baseRef": "origin/main",                    // without a PR: the branch to diff against, origin/<branch>
   "thresholds": {
     "changedLines": 90,                        // minimum % of changed lines covered; null disables
     "minChangedLines": 0                       // fewer changed executable lines skip that gate
   },
-  "pathPrefixes": ["/home/circleci/project/"], // stripped from absolute report paths, besides the repo root
+  "pathPrefixes": ["/var/www/html/"],          // stripped from absolute report paths, besides the repo root:
+                                               // where tests ran in a container with another checkout path
   "exclude": ["**/tests/**"],                  // left out of every figure
   "reports": [
     {
@@ -70,8 +71,8 @@ ci/skip-coverage label".
       "name": "Frontend",
       "format": "lcov",
       "path": "build/jest/lcov.info",
-      "root": "client",
-      "sources": ["client/src/**/*.{ts,vue}"]
+      "root": ".",                             // Jest's lcov paths are relative to where it ran
+      "sources": ["assets/**/*.{ts,vue}"]
     }
   ]
 }
@@ -109,7 +110,8 @@ The command's parameters set them; each also has a CLI flag, for running `check.
 | `--skip` | `COVERAGE_SKIP` (the reason) | | none |
 
 An empty variable counts as unset. Output files must be inside the working directory, the
-repository or the temporary directory, symlinks resolved.
+repository or the temporary directory, symlinks resolved, so that a config or variable cannot
+make the check overwrite files elsewhere on the machine.
 
 ```bash
 # after producing the reports the config points at

@@ -2,6 +2,18 @@
 
 set -eo pipefail
 
+# With fail_on_error false, a problem (no token, a GitHub API error) is reported but leaves
+# the job's outcome alone.
+fail() {
+  echo "$1" >&2
+  if [ "$FAIL_ON_ERROR" = false ] || [ "$FAIL_ON_ERROR" = 0 ]; then
+    echo "Continuing: fail_on_error is false" >&2
+    exit 0
+  fi
+  exit 1
+}
+trap 'fail "Posting the PR comment failed"' ERR
+
 if [ -n "$COMMENT_FILE" ] && [ -f "$COMMENT_FILE" ]; then
   echo "COMMENT_FILE: $COMMENT_FILE"
   COMMENT=$(cat "$COMMENT_FILE")
@@ -13,8 +25,7 @@ if [ -z "$COMMENT" ]; then
 fi
 
 if ! (command -v jq >/dev/null 2>&1); then
-  echo "This command requires jq to be installed"
-  exit 1
+  fail "This command requires jq to be installed"
 fi
 
 if [ -z "$CIRCLE_BRANCH" ]; then
@@ -23,8 +34,7 @@ if [ -z "$CIRCLE_BRANCH" ]; then
 fi
 
 if [ -z "$GITHUB_TOKEN" ]; then
-  echo "This command requires a GITHUB_TOKEN env var"
-  exit 1
+  fail "This command requires a GITHUB_TOKEN env var"
 fi
 
 API_GITHUB="https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"

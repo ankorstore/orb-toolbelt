@@ -28,6 +28,12 @@ parameters:
     default: true
     description: If true, this command will fail if there is no associated PR, if false the job will continue anyway.
     type: boolean
+  fail_on_error:
+    default: true
+    description: >-
+      If false, a failure (no GITHUB_TOKEN, a GitHub API error) is reported in the step's
+      output and the job continues.
+    type: boolean
 steps:
   - run:
       name: Get PR information
@@ -35,4 +41,5 @@ steps:
         GET_COMMIT_MESSAGE: << parameters.get_commit_message >>
         GET_PR_AUTHOR: << parameters.get_pr_author >>
         FAIL_WITHOUT_PR: << parameters.fail_without_pr >>
+        FAIL_ON_ERROR: << parameters.fail_on_error >>
       command: << include(scripts/get_pr_info.sh) >>

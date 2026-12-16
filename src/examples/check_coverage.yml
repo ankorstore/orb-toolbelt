@@ -1,6 +1,6 @@
 description: >
   Check coverage in the job that runs the tests, without gathering reports from other jobs.
-  The image needs python3 3.10+.
+  The image needs python3 3.10+, installed first here in case it lacks it.
 usage:
   version: 2.1
   orbs:
@@ -16,9 +16,10 @@ usage:
       steps:
         - checkout
         - run: vendor/bin/phpunit --coverage-clover build/coverage.xml
-        - toolbelt/check_coverage:
-            config: coverage.json
+        - run: command -v python3 || (sudo apt-get update -q && sudo apt-get install -yq python3)
+        - toolbelt/check_coverage
         - toolbelt/post_pr_comment:
             when: always
             comment_file: build/coverage/summary.md
             comment_tag: coverage
+            fail_on_error: false

@@ -7,7 +7,8 @@ description: >
   on the PR up to date with the summary, and sets a GitHub commit status.
 
   Needs a GITHUB_TOKEN env var (PR lookup, comment, status) and a CIRCLE_TOKEN env var
-  (artifacts, pass_fast).
+  (artifacts, pass_fast). PRs from forks are not found: they get no comment and the
+  config's `baseRef` is diffed against.
 parameters:
   pipeline_id:
     type: string
@@ -42,8 +43,9 @@ parameters:
     type: string
     default: ci/skip-coverage
     description: >-
-      PR label that skips the check. A label added after the pipeline started is only seen
-      when the job is re-run. Empty disables it.
+      PR label that skips the check. Labels are read when the job runs: one added later
+      takes a re-run of the job (and once a skipped job has passed, pass_fast passes its
+      re-runs too: removing the label takes a new commit). Empty disables it.
   status_context:
     type: string
     default: Coverage
@@ -72,6 +74,10 @@ steps:
             state: pending
             context: << parameters.status_context >>
             description: Computing coverage
+        # The failure status's description, should a step fail before the check sets its own.
+        - run:
+            name: Set the default failure description
+            command: echo "export GITHUB_STATUS_DESCRIPTION='Failed before the coverage check ran'" >> "$BASH_ENV"
         - checkout:
             method: full
         - get_job_artifacts:
@@ -88,6 +94,8 @@ steps:
             when: always
             comment_file: build/coverage/summary.md
             comment_tag: << parameters.comment_tag >>
+            # The commit status carries the verdict; the comment is only the detail.
+            fail_on_error: false
         - store_artifacts:
             path: build/coverage
             destination: coverage
