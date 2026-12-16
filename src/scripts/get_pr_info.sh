@@ -28,7 +28,10 @@ PR_NUMBER=$(
 
 if [ -z "$PR_NUMBER" ]; then
   echo "No associated PR"
-  exit "$FAIL_WITHOUT_PR"
+  if [ "$FAIL_WITHOUT_PR" = true ] || [ "$FAIL_WITHOUT_PR" = 1 ]; then
+    exit 1
+  fi
+  exit 0
 fi
 
 slugify() {

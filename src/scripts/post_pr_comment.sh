@@ -39,7 +39,10 @@ PR_NUMBER=$(github_api "$API_GITHUB/pulls?state=open&per_page=1&head=$PR_HEAD" |
 
 if [ -z "$PR_NUMBER" ]; then
   echo "No associated PR"
-  exit "$FAIL_WITHOUT_PR"
+  if [ "$FAIL_WITHOUT_PR" = true ] || [ "$FAIL_WITHOUT_PR" = 1 ]; then
+    exit 1
+  fi
+  exit 0
 fi
 
 echo "PR_NUMBER: $PR_NUMBER"
@@ -51,10 +54,16 @@ echo "$COMMENT" > body.md
 if [ -n "$COMMENT_TAG" ]; then
   echo "COMMENT_TAG: $COMMENT_TAG"
   FULL_COMMENT_TAG="<!-- toolbelt/post_pr_comment ${COMMENT_TAG} -->"
-  COMMENT_ID=$(
-    github_api "$API_GITHUB/issues/$PR_NUMBER/comments?per_page=100" |
-      jq -r --arg tag "$FULL_COMMENT_TAG" '[.[] | select(.body | contains($tag))][0].id // empty'
-  )
+  # Look through every page: a long-lived PR easily has more than 100 comments.
+  PAGE=1
+  while [ -z "$COMMENT_ID" ] && [ "$PAGE" -le 20 ]; do
+    COMMENTS=$(github_api "$API_GITHUB/issues/$PR_NUMBER/comments?per_page=100&page=$PAGE")
+    COMMENT_ID=$(printf "%s" "$COMMENTS" | jq -r --arg tag "$FULL_COMMENT_TAG" '[.[] | select(.body | contains($tag))][0].id // empty')
+    if [ "$(printf "%s" "$COMMENTS" | jq length)" -lt 100 ]; then
+      break
+    fi
+    PAGE=$((PAGE + 1))
+  done
   printf "\n%s" "$FULL_COMMENT_TAG" >> body.md
 fi
 
