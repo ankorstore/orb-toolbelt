@@ -1,0 +1,100 @@
+description: >
+  Check coverage from the reports of earlier test jobs: the project coverage and the coverage
+  of the lines the branch changes, failing below the thresholds (see the `check_coverage`
+  command).
+
+  Downloads the reports from the `report_jobs` artifacts, runs the check, keeps one comment
+  on the PR up to date with the summary, and sets a GitHub commit status.
+
+  Needs a GITHUB_TOKEN env var (PR lookup, comment, status) and a CIRCLE_TOKEN env var
+  (artifacts, pass_fast).
+parameters:
+  pipeline_id:
+    type: string
+    description: The CircleCI Pipeline ID ( << pipeline.id >> )
+  report_jobs:
+    type: string
+    description: >-
+      The job or jobs whose artifacts hold the coverage reports.
+      For multiple jobs the list must be comma separated.
+      You can use regex if you start your name with ^.
+  report_pattern:
+    type: string
+    default: build/.*
+    description: A regex pattern for the report artifact path(s) to download.
+  config:
+    type: string
+    default: coverage.json
+    description: Path to the JSON config (reports, exclusions, thresholds).
+  base_branch:
+    type: string
+    default: ""
+    description: >-
+      Branch the changed lines are computed against. Empty uses the PR's base branch, or,
+      without a PR, the config's `baseRef`.
+  changed_lines_threshold:
+    type: string
+    default: ""
+    description: >-
+      Minimum coverage (%) of the changed lines, or `off`. Empty keeps the config's
+      `thresholds.changedLines` (90 when unset).
+  skip_label:
+    type: string
+    default: ci/skip-coverage
+    description: >-
+      PR label that skips the check. A label added after the pipeline started is only seen
+      when the job is re-run. Empty disables it.
+  status_context:
+    type: string
+    default: Coverage
+    description: Context of the GitHub commit status.
+  comment_tag:
+    type: string
+    default: coverage
+    description: Tag of the PR comment the job keeps up to date (see post_pr_comment).
+  image:
+    type: string
+    default: cimg/python:3.12
+    description: Docker image to run in; it needs python3 3.10+, git, curl and jq.
+  resource_class:
+    type: enum
+    default: small
+    enum: [small, medium, medium+, large, xlarge, 2xlarge, 2xlarge+]
+    description: Configure the executor resource class.
+docker:
+  - image: << parameters.image >>
+resource_class: << parameters.resource_class >>
+steps:
+  - pass_fast:
+      pipeline_id: << parameters.pipeline_id >>
+      steps:
+        - github_status:
+            state: pending
+            context: << parameters.status_context >>
+            description: Computing coverage
+        - checkout:
+            method: full
+        - get_job_artifacts:
+            job_name: << parameters.report_jobs >>
+            path_pattern: << parameters.report_pattern >>
+        - check_coverage:
+            config: << parameters.config >>
+            base_branch: << parameters.base_branch >>
+            changed_lines_threshold: << parameters.changed_lines_threshold >>
+            skip_label: << parameters.skip_label >>
+            markdown: build/coverage/summary.md
+            status_file: build/coverage/status.txt
+        - post_pr_comment:
+            when: always
+            comment_file: build/coverage/summary.md
+            comment_tag: << parameters.comment_tag >>
+        - store_artifacts:
+            path: build/coverage
+            destination: coverage
+        - github_status:
+            state: success
+            context: << parameters.status_context >>
+        - github_status:
+            when: on_fail
+            state: failure
+            context: << parameters.status_context >>

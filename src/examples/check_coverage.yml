@@ -1,0 +1,24 @@
+description: >
+  Check coverage in the job that runs the tests, without gathering reports from other jobs.
+  The image needs python3 3.10+.
+usage:
+  version: 2.1
+  orbs:
+    toolbelt: ankorstore/toolbelt@1.0.0
+  workflows:
+    test:
+      jobs:
+        - test
+  jobs:
+    test:
+      docker:
+        - image: cimg/php:8.4
+      steps:
+        - checkout
+        - run: vendor/bin/phpunit --coverage-clover build/coverage.xml
+        - toolbelt/check_coverage:
+            config: coverage.json
+        - toolbelt/post_pr_comment:
+            when: always
+            comment_file: build/coverage/summary.md
+            comment_tag: coverage

@@ -1,0 +1,37 @@
+description: >
+  Gate a PR on the coverage of the lines it changes, from the reports of separate PHP and JS
+  test jobs. The job comments the summary on the PR and sets a `Coverage` commit status.
+usage:
+  version: 2.1
+  orbs:
+    toolbelt: ankorstore/toolbelt@1.0.0
+  workflows:
+    test:
+      jobs:
+        - test-php
+        - test-js
+        - toolbelt/coverage:
+            pipeline_id: << pipeline.id >>
+            config: .circleci/coverage.json
+            report_jobs: test-php,test-js
+            report_pattern: build/(php-coverage/coverage\.xml|jest/lcov\.info)
+            requires: [test-php, test-js]
+  jobs:
+    test-php:
+      docker:
+        - image: cimg/php:8.4
+      steps:
+        - checkout
+        - run: vendor/bin/phpunit --coverage-clover build/php-coverage/coverage.xml
+        - store_artifacts:
+            path: build/php-coverage
+            destination: build/php-coverage
+    test-js:
+      docker:
+        - image: cimg/node:lts
+      steps:
+        - checkout
+        - run: npx jest --coverage --coverageReporters=lcov --coverageDirectory=build/jest
+        - store_artifacts:
+            path: build/jest
+            destination: build/jest

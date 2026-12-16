@@ -1,0 +1,70 @@
+description: >
+  Report the project coverage and the coverage of the lines the branch changes, from clover
+  (PHPUnit) and lcov (Jest, Vitest...) reports already on disk, and fail below the thresholds.
+
+  Exits 1 when a threshold is missed, 2 when the check cannot run (bad config, unknown base
+  branch, unreadable report). Writes a Markdown summary for a PR comment and a one-line
+  summary, which later toolbelt/github_status calls use as their default description.
+
+  Reports, exclusions and thresholds come from a JSON config file in the repository: see
+  https://github.com/ankorstore/orb-toolbelt/blob/master/src/scripts/coverage/README.md
+
+  Needs python3 3.10+ (e.g. cimg/python), git with the branch's history, and, to find the
+  PR's base branch and labels, a GITHUB_TOKEN env var, curl and jq.
+  To gather reports from other jobs, comment on the PR and set a commit status, use the
+  `coverage` job instead.
+parameters:
+  config:
+    type: string
+    default: coverage.json
+    description: Path to the JSON config (reports, exclusions, thresholds).
+  base_branch:
+    type: string
+    default: ""
+    description: >-
+      Branch the changed lines are computed against. Empty uses the PR's base branch, or,
+      without a PR, the config's `baseRef`.
+  changed_lines_threshold:
+    type: string
+    default: ""
+    description: >-
+      Minimum coverage (%) of the changed lines, or `off`. Empty keeps the config's
+      `thresholds.changedLines` (90 when unset).
+  skip_label:
+    type: string
+    default: ci/skip-coverage
+    description: >-
+      PR label that skips the check, for changes no test can be asked of, e.g. a
+      formatter upgrade touching the whole codebase. Empty disables it.
+  markdown:
+    type: string
+    default: build/coverage/summary.md
+    description: Where to write the Markdown summary.
+  status_file:
+    type: string
+    default: build/coverage/status.txt
+    description: Where to write the one-line summary.
+  get_pr_info:
+    type: boolean
+    default: true
+    description: >-
+      Look up the PR's base branch and labels with toolbelt/get_pr_info. Disable it when
+      it already ran in the job, or without a GITHUB_TOKEN (the config's `baseRef` is then
+      used, and `skip_label` is ignored).
+steps:
+  - when:
+      condition: << parameters.get_pr_info >>
+      steps:
+        - get_pr_info:
+            fail_without_pr: false
+  - run:
+      name: Check coverage
+      environment:
+        COVERAGE_CONFIG: << parameters.config >>
+        COVERAGE_BASE_BRANCH: << parameters.base_branch >>
+        COVERAGE_CHANGED_LINES_THRESHOLD: << parameters.changed_lines_threshold >>
+        COVERAGE_SKIP_LABEL: << parameters.skip_label >>
+        COVERAGE_MARKDOWN: << parameters.markdown >>
+        COVERAGE_STATUS_FILE: << parameters.status_file >>
+        COVERAGE_CHECK_PY: << include(scripts/coverage/check.py) >>
+      command: << include(scripts/coverage/run.sh) >>
