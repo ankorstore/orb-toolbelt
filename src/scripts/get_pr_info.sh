@@ -2,9 +2,20 @@
 
 set -eo pipefail
 
-if ! (command -v jq >/dev/null 2>&1); then
-  echo "This command requires jq to be installed"
+# With fail_on_error false, a problem (no token, a GitHub API error) is reported but leaves
+# the job's outcome alone.
+fail() {
+  echo "$1" >&2
+  if [ "$FAIL_ON_ERROR" = false ] || [ "$FAIL_ON_ERROR" = 0 ]; then
+    echo "Continuing: fail_on_error is false" >&2
+    exit 0
+  fi
   exit 1
+}
+trap 'fail "Getting the PR information failed"' ERR
+
+if ! (command -v jq >/dev/null 2>&1); then
+  fail "This command requires jq to be installed"
 fi
 
 if [ -z "$CIRCLE_BRANCH" ]; then
@@ -13,8 +24,7 @@ if [ -z "$CIRCLE_BRANCH" ]; then
 fi
 
 if [ -z "$GITHUB_TOKEN" ]; then
-  echo "This command requires a GITHUB_TOKEN env var"
-  exit 1
+  fail "This command requires a GITHUB_TOKEN env var"
 fi
 
 API_GITHUB="https://api.github.com/repos/$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME"
@@ -28,7 +38,10 @@ PR_NUMBER=$(
 
 if [ -z "$PR_NUMBER" ]; then
   echo "No associated PR"
-  exit "$FAIL_WITHOUT_PR"
+  if [ "$FAIL_WITHOUT_PR" = true ] || [ "$FAIL_WITHOUT_PR" = 1 ]; then
+    exit 1
+  fi
+  exit 0
 fi
 
 slugify() {
