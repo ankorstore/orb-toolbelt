@@ -3,8 +3,9 @@ description: >
   (PHPUnit) and lcov (Jest, Vitest...) reports already on disk, and fail below the thresholds.
 
   Exits 1 when a threshold is missed, 2 when the check cannot run (bad config, unknown base
-  branch, unreadable report). Writes a Markdown summary for a PR comment and a one-line
-  summary, which later toolbelt/github_status calls use as their default description.
+  branch, unreadable report). Writes a Markdown summary for a PR comment, and a one-line
+  summary, which later toolbelt/github_status calls use as their default description. Also
+  writes the full result as JSON, for tools and agents.
 
   Reports, exclusions and thresholds come from a JSON config file in the repository: see
   https://github.com/ankorstore/orb-toolbelt/blob/master/src/scripts/coverage/README.md
@@ -46,6 +47,13 @@ parameters:
     type: string
     default: build/coverage/status.txt
     description: Where to write the one-line summary.
+  json:
+    type: string
+    default: build/coverage/report.json
+    description: >-
+      Where to write the full result as JSON: every changed file with its uncovered line
+      numbers, the figures per report and the failed rules (fields in the README). Empty
+      writes none.
   get_pr_info:
     type: boolean
     default: true
@@ -69,5 +77,6 @@ steps:
         COVERAGE_SKIP_LABEL: << parameters.skip_label >>
         COVERAGE_MARKDOWN: << parameters.markdown >>
         COVERAGE_STATUS_FILE: << parameters.status_file >>
+        COVERAGE_JSON: << parameters.json >>
         COVERAGE_CHECK_PY: << include(scripts/coverage/check.py) >>
       command: << include(scripts/coverage/run.sh) >>

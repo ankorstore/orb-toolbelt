@@ -4,7 +4,9 @@ description: >
   command).
 
   Downloads the reports from the `report_jobs` artifacts, runs the check, keeps one comment
-  on the PR up to date with the summary, and sets a GitHub commit status.
+  on the PR up to date with the summary, and sets a GitHub commit status. The summary and
+  the full result as JSON (`coverage/report.json`, for tools and agents) are stored as
+  artifacts.
 
   Needs a GITHUB_TOKEN env var (PR lookup, comment, status) and a CIRCLE_TOKEN env var
   (artifacts, pass_fast). PRs from forks are not found: they get no comment and the
@@ -94,13 +96,16 @@ steps:
             skip_label: << parameters.skip_label >>
             markdown: build/coverage/summary.md
             status_file: build/coverage/status.txt
+            json: build/coverage/report.json
         - post_pr_comment:
             when: always
             comment_file: build/coverage/summary.md
             comment_tag: << parameters.comment_tag >>
             # The commit status carries the verdict; the comment is only the detail.
             fail_on_error: false
+        # Also when the check fails: that is when the summary and the JSON are most needed.
         - store_artifacts:
+            when: always
             path: build/coverage
             destination: coverage
         - github_status:

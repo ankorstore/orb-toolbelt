@@ -245,7 +245,8 @@ class SettingsTest(unittest.TestCase):
     def args(self, *argv):
         namespace = argparse.Namespace(
             config=None, base=None, no_diff=False, changed_lines_threshold=None,
-            min_changed_lines=None, markdown=None, status_file=None, blob_url=None, skip=None,
+            min_changed_lines=None, markdown=None, status_file=None, json=None, blob_url=None,
+            skip=None,
         )
         for key, value in zip(argv[::2], argv[1::2]):
             setattr(namespace, key, value)
@@ -439,6 +440,69 @@ class OutputTest(unittest.TestCase):
         self.assertNotIn("<details", markdown)
         self.assertIn("_And 30 more: see the job log._", markdown)
 
+    def test_json_holds_every_figure_and_file(self):
+        reports = {"Backend": {"src/Foo.php": {1: 1, 2: 0, 3: 0, 5: 0}, "src/Ok.php": {1: 1}}, "Frontend": None}
+        result = cov.analyse(config(), reports, {"src/Foo.php": {1, 2, 3, 5}, "src/Ok.php": {1}})
+        document = json.loads(cov.json_report(result))
+        self.assertEqual(document["version"], cov.JSON_VERSION)
+        self.assertEqual(document["result"], "failed")
+        self.assertEqual(document["summary"], cov.status_line(result))
+        self.assertEqual(document["failures"], ["Changed lines coverage 40.0% is below 80%"])
+        self.assertEqual(document["changedLines"], {"covered": 2, "total": 5, "percent": 40.0, "gateApplies": True})
+        self.assertEqual(document["project"], {"covered": 2, "total": 5, "percent": 40.0})
+        self.assertEqual(document["reports"], [
+            {"name": "Backend", "found": True, "covered": 2, "total": 5, "percent": 40.0, "minimum": None},
+            {"name": "Frontend", "found": False, "covered": 0, "total": 0, "percent": None, "minimum": None},
+        ])
+        # The report's order: the most uncovered changed lines first, fully covered files kept.
+        self.assertEqual([f["path"] for f in document["files"]], ["src/Foo.php", "src/Ok.php"])
+        self.assertEqual(document["files"][0], {
+            "path": "src/Foo.php",
+            "report": "Backend",
+            "fileCoverage": {"covered": 1, "total": 4, "percent": 25.0},
+            "changedLines": {"covered": 1, "total": 4, "percent": 25.0},
+            "uncoveredLines": [2, 3, 5],
+            "uncoveredRanges": [[2, 3], [5, 5]],
+        })
+        self.assertEqual(document["unreported"], [])
+
+    def test_json_lists_every_file_unlike_the_comment_and_the_log(self):
+        lines = {1: 0}
+        reports = {"Backend": {f"src/F{i}.php": lines for i in range(cov.MAX_TEXT_ROWS + 5)}, "Frontend": None}
+        result = cov.analyse(config(), reports, {path: {1} for path in reports["Backend"]})
+        self.assertEqual(len(json.loads(cov.json_report(result))["files"]), cov.MAX_TEXT_ROWS + 5)
+
+    def test_json_percentages_are_rounded_down_like_the_report(self):
+        reports = {"Backend": {"src/Foo.php": {i: int(i > 1) for i in range(1, 2001)}}, "Frontend": None}
+        result = cov.analyse(config(), reports, {})
+        result.diffed = False
+        document = json.loads(cov.json_report(result))
+        self.assertEqual(document["project"]["percent"], 99.9)
+        self.assertIsNone(document["changedLines"])
+        self.assertEqual(document["result"], "passed")
+
+    def json_of(self, conf, reports, changed):
+        return json.loads(cov.json_report(cov.analyse(conf, reports, changed)))
+
+    def test_json_says_when_the_changed_lines_gate_does_not_apply(self):
+        reports = {"Backend": {"src/Foo.php": {1: 0, 2: 0}}, "Frontend": None}
+        changed = {"src/Foo.php": {1, 2}}
+        small = self.json_of(config(minChangedLines=5), reports, changed)
+        self.assertEqual((small["result"], small["changedLines"]["gateApplies"]), ("passed", False))
+        disabled = self.json_of(config(changedLines=None), reports, changed)
+        self.assertEqual((disabled["result"], disabled["changedLines"]["gateApplies"]), ("passed", False))
+        self.assertIsNone(disabled["thresholds"]["changedLines"])
+
+    def test_json_lists_report_floor_failures_and_unreported_files(self):
+        conf = config()
+        conf["reports"][0]["minimum"] = 50
+        reports = {"Backend": {"src/Foo.php": {1: 1, 2: 0, 3: 0}}, "Frontend": {"client/a.ts": {1: 1}}}
+        document = self.json_of(conf, reports, {"client/types.ts": {1}})
+        self.assertEqual(document["failures"], ["Backend coverage 33.3% is below 50%"])
+        self.assertEqual(document["result"], "failed")
+        self.assertEqual(document["unreported"], ["client/types.ts"])
+        self.assertEqual(document["files"], [])
+
     def test_status_text_is_one_json_safe_line(self):
         self.assertEqual(cov.status_text('git failed:\n\tfatal: "x" \\ \'y\''), "git failed: fatal: x y")
         self.assertEqual(len(cov.status_text("x" * 300)), 140)
@@ -518,6 +582,19 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual((self.root / "out/status.txt").read_text(), "Changed lines 50.0% (min 60%), project: Frontend 66.6%\n")
         self.assertIn("## :x: Coverage", (self.root / "out/summary.md").read_text())
 
+    def test_writes_the_json_report_when_asked(self):
+        code, out = self.run_main("--base", "develop", "--json", "out/report.json")
+        self.assertEqual(code, 1, out)
+        document = json.loads((self.root / "out/report.json").read_text())
+        self.assertEqual(document["result"], "failed")
+        self.assertEqual(document["files"][0]["path"], "client/modules/a.ts")
+        self.assertEqual(document["files"][0]["uncoveredLines"], [2])
+
+    def test_the_json_report_is_written_only_when_asked(self):
+        code, out = self.run_main("--base", "develop", env={"COVERAGE_JSON": ""})
+        self.assertEqual(code, 1, out)
+        self.assertEqual(list(self.root.rglob("*.json")), [self.root / "config.json"])
+
     def test_project_only_run_passes_above_the_stack_minimum(self):
         code, out = self.run_main("--no-diff")
         self.assertEqual(code, 0, out)
@@ -577,6 +654,17 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("## :next_track_button: Coverage", (self.root / "out/summary.md").read_text())
         self.assertEqual((self.root / "out/s.txt").read_text(), "Skipped: the PR has the ci/skip-coverage label\n")
 
+    def test_a_skipped_check_says_so_in_the_json_report(self):
+        reason = "the PR has the `ci/skip-coverage` label"
+        code, out = self.run_main("--json", "out/report.json", env={"COVERAGE_SKIP": reason})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads((self.root / "out/report.json").read_text()), {
+            "version": cov.JSON_VERSION,
+            "result": "skipped",
+            "summary": "Skipped: the PR has the ci/skip-coverage label",
+            "reason": reason,
+        })
+
     def test_a_missing_config_is_a_setup_error(self):
         code, out = self.run_main("--config", "nope.json")
         self.assertEqual(code, 2)
@@ -589,6 +677,33 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("git merge-base origin/nope HEAD failed", out)
         self.assertIn("could not run", (self.root / "out/summary.md").read_text())
         self.assertTrue((self.root / "out/s.txt").read_text().startswith("Coverage could not be computed"))
+
+    def test_a_setup_error_replaces_the_json_report(self):
+        self.write("out/report.json", '{"result": "passed"}')
+        code, out = self.run_main("--base", "origin/nope", env={"COVERAGE_JSON": "out/report.json"})
+        self.assertEqual(code, 2)
+        document = json.loads((self.root / "out/report.json").read_text())
+        self.assertEqual(document["result"], "error")
+        self.assertIn("git merge-base origin/nope HEAD failed", document["reason"])
+        self.assertTrue(document["summary"].startswith("Coverage could not be computed"))
+
+    def test_an_error_before_the_config_is_read_is_in_the_json_report(self):
+        code, out = self.run_main("--config", "nope.json", "--json", "out/report.json")
+        self.assertEqual(code, 2)
+        document = json.loads((self.root / "out/report.json").read_text())
+        self.assertEqual((document["result"], document["reason"]), ("error", "config file nope.json not found"))
+
+    def test_a_skipped_check_refuses_a_json_output_outside_the_allowed_roots(self):
+        code, out = self.run_main("--json", "/coverage-check-escape.json", env={"COVERAGE_SKIP": "a label"})
+        self.assertEqual(code, 2)
+        self.assertIn("is outside", out)
+        self.assertFalse(Path("/coverage-check-escape.json").exists())
+
+    def test_a_json_output_outside_the_allowed_roots_is_refused(self):
+        code, out = self.run_main("--no-diff", "--json", "/coverage-check-escape.json")
+        self.assertEqual(code, 2)
+        self.assertIn("is outside", out)
+        self.assertFalse(Path("/coverage-check-escape.json").exists())
 
     def test_non_utf8_content_and_diff_noprefix_do_not_break_the_diff(self):
         (self.root / "client/modules/a.ts").write_bytes(b"one\nTWO\nthree\nfour \xe9\n")

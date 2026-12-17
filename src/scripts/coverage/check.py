@@ -22,6 +22,7 @@ Options (CLI flag, else environment variable, else config file, else default):
     --min-changed-lines        COVERAGE_MIN_CHANGED_LINES        thresholds.minChangedLines (0)
     --markdown                 COVERAGE_MARKDOWN                 Markdown summary, for a PR comment
     --status-file              COVERAGE_STATUS_FILE              one-line summary, for a commit status
+    --json                     COVERAGE_JSON                     full result as JSON, for tools and agents
     --blob-url                 COVERAGE_BLOB_URL                 link uncovered lines to this tree
     --skip                     COVERAGE_SKIP                     don't check, say why (e.g. a PR label)
 
@@ -453,9 +454,13 @@ def changed_file(path, changed_numbers, owners):
 # --- Output ------------------------------------------------------------------------
 
 
-def fmt(value):
+def rounded(value):
     """One decimal, rounded down: 89.99% must not read as 90.0% below a 90% gate."""
-    return "n/a" if value is None else f"{math.floor(value * 10) / 10:.1f}%"
+    return None if value is None else math.floor(value * 10) / 10
+
+
+def fmt(value):
+    return "n/a" if value is None else f"{rounded(value):.1f}%"
 
 
 def ranges(numbers):
@@ -540,13 +545,18 @@ def gate_rules(result):
     return f"The check fails when {' or when '.join(rules)}." if rules else None
 
 
+def ordered_files(result):
+    """Changed files, those with the most uncovered changed lines first: what needs tests."""
+    return sorted(result.files, key=lambda f: (-len(f.uncovered), f.path))
+
+
 def text_report(result):
     out = []
     if result.diffed:
         out.extend(["This PR: lines added or modified", f"  {changed_summary(result)}"])
         if result.files:
             out.extend(["", "Changed files (file coverage, changed lines covered, uncovered changed lines)"])
-            ordered = sorted(result.files, key=lambda f: (-len(f.uncovered), f.path))
+            ordered = ordered_files(result)
             for f in ordered[:MAX_TEXT_ROWS]:
                 spans = ", ".join(span_label(*s) for s in ranges(f.uncovered))
                 out.append(
@@ -644,7 +654,7 @@ def markdown_project(result):
 
 
 def markdown_files(result, blob_url, limit=MAX_ROWS):
-    ordered = sorted(result.files, key=lambda f: (-len(f.uncovered), f.path))
+    ordered = ordered_files(result)
     if not limit:
         return [*more_files(len(ordered)), ""]
     rows = [
@@ -672,6 +682,57 @@ def link(path, span, blob_url):
     if not blob_url:
         return label
     return f"[{label}]({blob_url.rstrip('/')}/{path}#{label})"
+
+
+# Bump on a change that breaks readers: a field removed, renamed or given another meaning.
+JSON_VERSION = 1
+
+
+def json_report(result):
+    """The whole result, every file included, for tools and agents.
+
+    Files come in the report's order, most uncovered changed lines first. Percentages are
+    rounded down to one decimal like everywhere else, and null when there is nothing to count.
+    """
+    failures = result.failures()
+    return json_text(
+        "failed" if failures else "passed",
+        status_line(result),
+        failures=failures,
+        thresholds=result.thresholds,
+        changedLines=json_figures(
+            result.changed_covered, result.changed_total,
+            gateApplies=result.thresholds.get("changedLines") is not None and result.changed_gate_applies,
+        ) if result.diffed else None,
+        project=json_figures(result.project_covered, result.project_total),
+        reports=[
+            {"name": s.name, "found": s.loaded, **json_figures(s.covered, s.total), "minimum": s.minimum}
+            for s in result.stacks
+        ],
+        files=[
+            {
+                "path": f.path,
+                "report": f.stack,
+                "fileCoverage": json_figures(f.file_covered, f.file_total),
+                "changedLines": json_figures(f.covered, f.total),
+                "uncoveredLines": f.uncovered,
+                "uncoveredRanges": [list(span) for span in ranges(f.uncovered)],
+            }
+            for f in ordered_files(result)
+        ],
+        unreported=result.unreported,
+    )
+
+
+def json_figures(covered, total, **extra):
+    return {"covered": covered, "total": total, "percent": rounded(percent(covered, total)), **extra}
+
+
+def json_text(outcome, summary, **fields):
+    """The JSON output. `outcome` is passed, failed, skipped or error; the last two carry
+    only a `reason`."""
+    document = {"version": JSON_VERSION, "result": outcome, "summary": summary, **fields}
+    return json.dumps(document, indent=2) + "\n"
 
 
 # --- Entry point -------------------------------------------------------------------
@@ -765,8 +826,7 @@ def settings(args, config, env):
             "changedLines": check_percent(changed, "the changed-lines threshold"),
             "minChangedLines": smallest,
         },
-        "markdown": pick(args.markdown, "COVERAGE_MARKDOWN", None),
-        "status_file": pick(args.status_file, "COVERAGE_STATUS_FILE", None),
+        **outputs(args, env),
         "blob_url": pick(args.blob_url, "COVERAGE_BLOB_URL", None),
     }
 
@@ -774,8 +834,7 @@ def settings(args, config, env):
 def run(args, env):
     skip = (args.skip or env.get("COVERAGE_SKIP", "")).strip()
     if skip:
-        return skipped(skip, args.markdown or env.get("COVERAGE_MARKDOWN"),
-                       args.status_file or env.get("COVERAGE_STATUS_FILE"))
+        return skipped(skip, outputs(args, env))
     config_path = args.config or env.get("COVERAGE_CONFIG") or DEFAULTS["config"]
     try:
         config = json.loads(Path(config_path).read_text())
@@ -788,9 +847,7 @@ def run(args, env):
     validate(config)
     options = settings(args, config, env)
     config = {**config, "thresholds": options["thresholds"]}
-    for output in (options["markdown"], options["status_file"]):
-        if output:
-            output_path(output)
+    check_outputs(outputs(args, env))
 
     repo_root = git("rev-parse", "--show-toplevel", cwd=Path.cwd()).strip()
     prefixes = config.get("pathPrefixes", [])
@@ -809,6 +866,8 @@ def run(args, env):
         write(options["markdown"], markdown_report(result, options["blob_url"]))
     if options["status_file"]:
         write(options["status_file"], status_line(result) + "\n")
+    if options["json"]:
+        write(options["json"], json_report(result))
 
     failures = result.failures()
     if failures:
@@ -819,16 +878,36 @@ def run(args, env):
     return 0
 
 
-def skipped(reason, markdown, status_file):
+def outputs(args, env):
+    """The output paths, from the flags or the environment (empty is unset), known before
+    the config is read so that a skip or an error can still write them."""
+    return {
+        "markdown": args.markdown or env.get("COVERAGE_MARKDOWN"),
+        "status_file": args.status_file or env.get("COVERAGE_STATUS_FILE"),
+        "json": args.json or env.get("COVERAGE_JSON"),
+    }
+
+
+def check_outputs(paths):
+    """Refuse a bad output path before any work, rather than after the analysis."""
+    for path in paths.values():
+        if path:
+            output_path(path)
+
+
+def skipped(reason, paths):
     """Report the check as skipped, without reading the config or any report."""
-    for output in (markdown, status_file):
-        if output:
-            output_path(output)
+    check_outputs(paths)
     print(f"Coverage not checked: {reason}.")
-    if markdown:
-        write(markdown, f"## :next_track_button: Coverage\n\nNot checked: {reason}.\n")
-    if status_file:
-        write(status_file, status_text(f"Skipped: {reason.replace('`', '')}") + "\n")
+    status = status_text(f"Skipped: {reason.replace('`', '')}")
+    contents = {
+        "markdown": f"## :next_track_button: Coverage\n\nNot checked: {reason}.\n",
+        "status_file": status + "\n",
+        "json": json_text("skipped", status, reason=reason),
+    }
+    for key, path in paths.items():
+        if path:
+            write(path, contents[key])
     return 0
 
 
@@ -870,6 +949,7 @@ def main(argv=None, env=None):
     parser.add_argument("--min-changed-lines", type=int, help="Changed lines below which the gate is skipped")
     parser.add_argument("--markdown", help="Write a Markdown summary, for a PR comment")
     parser.add_argument("--status-file", help="Write a one-line summary, for a commit status")
+    parser.add_argument("--json", help="Write the full result as JSON, for tools and agents")
     parser.add_argument("--blob-url", help="Link uncovered lines, e.g. https://github.com/o/r/blob/<sha>")
     parser.add_argument("--skip", help="Don't check; the reason, shown in the outputs")
     args = parser.parse_args(argv)
@@ -882,18 +962,18 @@ def main(argv=None, env=None):
 
 
 def report_error(args, env, error):
-    """Replace a previous, possibly green, summary with the reason the check failed."""
-    markdown = args.markdown or env.get("COVERAGE_MARKDOWN")
-    status = args.status_file or env.get("COVERAGE_STATUS_FILE")
-    outputs = {
-        markdown: f"## :x: Coverage\n\nThe coverage check could not run:\n\n```\n{error}\n```\n",
-        status: status_text(f"Coverage could not be computed: {error}") + "\n",
+    """Replace previous, possibly green, outputs with the reason the check failed."""
+    status = status_text(f"Coverage could not be computed: {error}")
+    contents = {
+        "markdown": f"## :x: Coverage\n\nThe coverage check could not run:\n\n```\n{error}\n```\n",
+        "status_file": status + "\n",
+        "json": json_text("error", status, reason=str(error)),
     }
-    for path, content in outputs.items():
+    for key, path in outputs(args, env).items():
         if not path:
             continue
         try:
-            write(path, content)
+            write(path, contents[key])
         except (OSError, SetupError):
             pass
 

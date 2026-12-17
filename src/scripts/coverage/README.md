@@ -27,7 +27,7 @@ It fails (exit 1) when:
   changed lines are executable;
 - a report's project coverage is below its `minimum`, when one is set.
 
-It errors (exit 2), replacing the Markdown and status outputs with the reason, on:
+It errors (exit 2), replacing the Markdown, status and JSON outputs with the reason, on:
 
 - a bad config, an unknown base branch, or an unreadable report;
 - a report that lists no file matching its `sources`: an empty or broken download, or paths
@@ -36,6 +36,49 @@ It errors (exit 2), replacing the Markdown and status outputs with the reason, o
   report marked `listsAllFiles`.
 
 Each of these would otherwise read as "nothing changed here" and pass.
+
+## Outputs
+
+- The job log: the report as text, up to 200 files per list.
+- A Markdown summary, for the PR comment: up to 50 files, fewer if it would exceed GitHub's
+  comment size limit, the rest being counted.
+- A one-line summary, for the commit status.
+- The full result as JSON, every file included, for tools and agents: see below.
+
+The `coverage` job stores the Markdown summary and the JSON as artifacts, under `coverage/`.
+
+### JSON
+
+```jsonc
+{
+  "version": 1,                   // bumped when a field is removed or changes meaning
+  "result": "failed",             // passed | failed | skipped | error
+  "summary": "Changed lines 0.0% (min 90%), project: Backend 84.7%",  // the commit status
+  "failures": ["Changed lines coverage 0.0% is below 90%"],
+  "thresholds": {"changedLines": 90.0, "minChangedLines": 0},
+  "changedLines": {"covered": 0, "total": 3, "percent": 0.0, "gateApplies": true},  // null without a diff
+  "project": {"covered": 183632, "total": 216595, "percent": 84.7},
+  "reports": [
+    {"name": "Backend", "found": true, "covered": 183632, "total": 216595, "percent": 84.7, "minimum": 84}
+  ],
+  "files": [                      // most uncovered changed lines first, fully covered ones too
+    {
+      "path": "app/Helpers/SmallProbe.php",
+      "report": "Backend",
+      "fileCoverage": {"covered": 0, "total": 3, "percent": 0.0},
+      "changedLines": {"covered": 0, "total": 3, "percent": 0.0},
+      "uncoveredLines": [14, 15, 18],
+      "uncoveredRanges": [[14, 15], [18, 18]]
+    }
+  ],
+  "unreported": []                // changed sources missing from the reports, not counted
+}
+```
+
+`files` holds the changed files with at least one changed executable line, like the other
+outputs. `changedLines.gateApplies` is false when the changed-lines gate is disabled, or
+skipped because fewer than `minChangedLines` executable lines changed. Percentages are rounded down to one decimal, and null when there is nothing to count.
+A skipped check or an error only has `version`, `result`, `summary` and `reason`.
 
 ## Skipping it
 
@@ -106,6 +149,7 @@ The command's parameters set them; each also has a CLI flag, for running `check.
 | `--min-changed-lines` | `COVERAGE_MIN_CHANGED_LINES` | `thresholds.minChangedLines` | `0` |
 | `--markdown` | `COVERAGE_MARKDOWN` | | none |
 | `--status-file` | `COVERAGE_STATUS_FILE` | | none |
+| `--json` | `COVERAGE_JSON` | | none |
 | `--blob-url` | `COVERAGE_BLOB_URL` | | none |
 | `--skip` | `COVERAGE_SKIP` (the reason) | | none |
 
@@ -115,5 +159,5 @@ make the check overwrite files elsewhere on the machine.
 
 ```bash
 # after producing the reports the config points at
-python3 check.py --config coverage.json --base origin/main --markdown /tmp/summary.md
+python3 check.py --config coverage.json --base origin/main --markdown /tmp/summary.md --json /tmp/report.json
 ```
