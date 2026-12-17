@@ -22,7 +22,11 @@ parameters:
   report_pattern:
     type: string
     default: build/.*
-    description: A regex pattern for the report artifact path(s) to download.
+    description: >-
+      A regex pattern for the report artifact path(s) to download. Tarballs are extracted, so
+      match those of jobs storing compressed reports: the ankorstore/php test job stores
+      `build/php-coverage/coverage-<node>.tar.gz` by default, which `coverage-[0-9]+\.tar\.gz`
+      matches.
   config:
     type: string
     default: coverage.json
